@@ -49,6 +49,8 @@ const DISPLAY_MODES: readonly (readonly [DisplayMode, string])[] = [
 ];
 import type { SurfaceFrame } from './surface.ts';
 import { SurfaceView, type SurfaceSource } from './SurfaceView.tsx';
+import { TrendChart } from './TrendChart.tsx';
+import { ReadingHistory } from './trend.ts';
 
 export interface ViewerProps {
   /** The host's libraries and how it saves a copy for the user. */
@@ -108,6 +110,7 @@ export function Viewer({
   const playbackRef = useRef<RecordingPlayer | null>(null);
   const rendererRef = useRef<FrameRenderer | null>(null);
   const [view3d, setView3d] = useState(false);
+  const readingHistory = useRef(new ReadingHistory()).current;
   const surfaceSink = useRef<((frame: SurfaceFrame | null) => void) | null>(null);
   // Stable, so the 3D view keeps its graphics device across renders.
   const surfaceSource = useRef<SurfaceSource>((sink) => {
@@ -287,6 +290,7 @@ export function Viewer({
     );
     rendererRef.current = renderer;
     renderer.onSurface = (frame) => surfaceSink.current?.(frame);
+    renderer.onReadings = (sample) => readingHistory.add(sample);
     let previousFrame = latest.current;
     let previousSettings = current.current;
     let request = 0;
@@ -817,6 +821,7 @@ export function Viewer({
               aria-label="Measurement readings"
               hidden={imageView}
             />
+            {!imageView && <TrendChart history={readingHistory} unit={settings.analysis!.unit} />}
             {!imageView &&
               !Object.values(settings.analysis!.tracking).some(Boolean) &&
               settings.analysis!.objects.length === 0 && (

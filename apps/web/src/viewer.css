@@ -359,6 +359,12 @@ h2 {
   text-align: center;
   color: #c8cad1;
 }
+.trend-chart {
+  display: block;
+  width: 100%;
+  height: 132px;
+  margin-top: 10px;
+}
 .surface-note {
   bottom: 64px;
   pointer-events: none;

@@ -2,6 +2,7 @@ import { orientPhoto } from './photos.ts';
 import { analyze, geometry, type AnalysisSettings, type Marker } from './measurements.ts';
 import { orientedPixel, type Orientation } from './pointer.ts';
 import type { SurfaceFrame } from './surface.ts';
+import type { ReadingSample } from './trend.ts';
 import {
   autoRange,
   exportRenderedPng,
@@ -202,6 +203,8 @@ export class FrameRenderer {
   private derived: { key: string; values: Float64Array } | null = null;
   /** Receives every thermal frame drawn, for the 3D view; `null` when there are no readings. */
   onSurface: ((frame: SurfaceFrame | null) => void) | undefined;
+  /** Receives the readings of every thermal frame drawn, for the temperature chart. */
+  onReadings: ((sample: ReadingSample) => void) | undefined;
   private source: HTMLCanvasElement;
   private canvas: HTMLCanvasElement;
   private scale: HTMLCanvasElement;
@@ -311,6 +314,14 @@ export class FrameRenderer {
     const image = { ...decoded, celsius };
     const result = analysis ? analyze(image, analysis) : null;
     if (this.readouts) this.readouts.textContent = result?.text ?? '';
+    if (result)
+      this.onReadings?.({
+        time:
+          settings.receivedAt ??
+          (input.kind === 'thermal' ? input.frame.timestamp : input.timestamp),
+        source: settings.alarmGeneration ?? 0,
+        readings: result.readings,
+      });
     this.alarmState = evaluateAlarms(
       celsius,
       decoded.uncertain,
