@@ -1,0 +1,102 @@
+# Publishes a fork's main on GitHub Pages on every push to main, then checks
+# the published site. It never runs in mateuszsikora/irvis, whose site comes
+# from published releases (pages.yml).
+# Why and how: docs/guides/development.md#pages-of-a-fork
+name: Fork Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the web version
+    if: github.repository != 'mateuszsikora/irvis' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      index: ${{ steps.index.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace @irvis/web
+      # index.html names the hashed bundle, so its hash identifies the build.
+      - id: index
+        run: echo "sha256=$(sha256sum apps/web/dist/index.html | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      # The files as Pages will serve them, under /irvis/, before they are published.
+      - run: npx playwright install --with-deps chromium
+      - name: Check the build under /irvis/
+        run: node apps/web/test/pages-smoke.mjs
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: apps/web/dist
+
+  deploy:
+    name: Publish on Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    outputs:
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+      - name: Summary
+        env:
+          SHA: ${{ github.sha }}
+          URL: ${{ steps.deployment.outputs.page_url }}
+        run: echo "Published main ($SHA) at $URL" >> "$GITHUB_STEP_SUMMARY"
+
+  check:
+    name: Check the published site
+    needs: [build, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Wait for this build
+        env:
+          URL: ${{ needs.deploy.outputs.url }}
+          INDEX: ${{ needs.build.outputs.index }}
+        run: |
+          # pipefail: a failed curl leaves served empty, not the hash of nothing.
+          set -euo pipefail
+          # Pages' CDN may still answer with the previous index.html.
+          for _ in $(seq 1 20); do
+            served=$(curl -fsSL "$URL" | sha256sum | cut -d ' ' -f 1) || served=''
+            if [ "$served" = "$INDEX" ]; then exit 0; fi
+            sleep 30
+          done
+          echo "::error::$URL does not serve the index.html of this build after 10 minutes"
+          exit 1
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Check the published site
+        env:
+          URL: ${{ needs.deploy.outputs.url }}
+        run: node apps/web/test/pages-smoke.mjs "$URL"
