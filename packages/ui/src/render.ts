@@ -27,9 +27,17 @@ import {
   type VideoMode,
   type TemperatureRange,
   type PaletteId,
+  type TemperatureUnit,
+  unitSymbol,
   yuv420ToRgba,
   yuyvToRgba,
 } from '@irvis/core';
+
+/**
+ * What the colours show: the temperatures, their change since a reference
+ * frame, or each pixel's highest temperature so far.
+ */
+export type DisplayMode = 'live' | 'difference' | 'peak';
 
 export interface ViewSettings {
   palette: PaletteId;
@@ -46,6 +54,66 @@ export interface ViewSettings {
   captureMetadata?: Pick<SnapshotOptions, 'profile' | 'fps' | 'path'>;
   /** Identity of the frame source; a new source starts without alarm hysteresis. */
   alarmGeneration?: number;
+  /**
+   * The display mode; a new `generation` takes a new reference frame or starts
+   * the peaks again. Absent is `live`.
+   */
+  display?: { mode: DisplayMode; generation: number };
+}
+
+/** The smallest half-span of a difference's colour range, in kelvin. */
+export const DIFFERENCE_MIN_SPAN = 0.5;
+
+/** A temperature difference in the display unit: `+1.5 °C`, `−2.7 °F`, `0.0 K`. */
+export function formatDifference(kelvin: number, unit: TemperatureUnit): string {
+  const value = unit === 'F' ? kelvin * 1.8 : kelvin;
+  const text = Math.abs(value).toFixed(1);
+  const sign = text === '0.0' ? '' : value > 0 ? '+' : '−';
+  return `${sign}${text} ${unitSymbol(unit)}`;
+}
+
+/**
+ * The values a display mode colours, from the frame's corrected temperatures:
+ * the temperatures themselves, each pixel's change since the reference, or its
+ * highest certain temperature since the peaks started. `state` keeps the
+ * reference or the peaks between frames and is replaced when `key` changes.
+ * Pixels without a value (uncertain now, or never certain for a peak, or in
+ * the reference) are NaN and marked uncertain.
+ */
+export function displayValues(
+  mode: DisplayMode,
+  image: { celsius: Float64Array; uncertain: Uint8Array | null },
+  key: string,
+  state: { key: string; values: Float64Array } | null,
+): {
+  celsius: Float64Array;
+  uncertain: Uint8Array | null;
+  state: { key: string; values: Float64Array } | null;
+} {
+  if (mode === 'live') return { ...image, state: null };
+  const { celsius, uncertain } = image;
+  if (state?.key !== key || state.values.length !== celsius.length) {
+    const values = celsius.slice();
+    if (uncertain) for (let i = 0; i < values.length; i++) if (uncertain[i]) values[i] = Number.NaN;
+    state = { key, values };
+  }
+  const { values } = state;
+  const shown = new Float64Array(celsius.length);
+  for (let i = 0; i < celsius.length; i++) {
+    const value = celsius[i]!;
+    if (mode === 'peak') {
+      if (!uncertain?.[i] && Number.isFinite(value) && !(value <= values[i]!)) values[i] = value;
+      shown[i] = values[i]!;
+    } else shown[i] = uncertain?.[i] ? Number.NaN : value - values[i]!;
+  }
+  const missing = new Uint8Array(shown.length);
+  let any = false;
+  for (let i = 0; i < shown.length; i++)
+    if (!Number.isFinite(shown[i])) {
+      missing[i] = 1;
+      any = true;
+    }
+  return { celsius: shown, uncertain: any ? missing : null, state };
 }
 
 /** Shown while a frame's camera emissivity or reflected temperature is unknown. */
@@ -131,6 +199,7 @@ export class FrameRenderer {
   private alarmGeneration: number | undefined;
   private alarmState: AlarmState | null = null;
   private surface: SurfaceFrame | null = null;
+  private derived: { key: string; values: Float64Array } | null = null;
   /** Receives every thermal frame drawn, for the 3D view; `null` when there are no readings. */
   onSurface: ((frame: SurfaceFrame | null) => void) | undefined;
   private source: HTMLCanvasElement;
@@ -254,8 +323,32 @@ export class FrameRenderer {
     );
     this.onAlarm?.(this.alarmState.high.active);
     const automatic = autoRange(image);
-    if (settings.range) this.range = settings.range;
-    else if (!settings.locked && automatic) this.range = automatic;
+    const display = settings.display?.mode ?? 'live';
+    const derived = displayValues(
+      display,
+      image,
+      `${display}:${settings.display?.generation ?? 0}:${settings.alarmGeneration ?? 0}:${decoded.width}x${decoded.height}:${JSON.stringify(analysis?.correction ?? null)}`,
+      this.derived,
+    );
+    this.derived = derived.state;
+    const shown = display === 'live' ? image : { ...image, ...derived };
+    let range: TemperatureRange;
+    if (display === 'difference') {
+      // Around no change, wide enough for the largest change, never jumping by less than 0.1 K.
+      const spread = autoRange(shown);
+      const half = spread
+        ? Math.ceil(Math.max(-spread.minCelsius, spread.maxCelsius, 0) * 10) / 10
+        : 0;
+      range = {
+        minCelsius: -Math.max(DIFFERENCE_MIN_SPAN, half),
+        maxCelsius: Math.max(DIFFERENCE_MIN_SPAN, half),
+      };
+    } else {
+      const fitted = display === 'peak' ? autoRange(shown) : automatic;
+      if (settings.range) this.range = settings.range;
+      else if (!settings.locked && fitted) this.range = fitted;
+      range = this.range;
+    }
     const expected = profile.sensor.ranges.find((r) => r.gain === settings.gain);
     const readingsWarning = !automatic
       ? 'No certain temperature readings.'
@@ -268,15 +361,15 @@ export class FrameRenderer {
     this.warning.textContent = correctionUnknown
       ? [CAMERA_CORRECTION_UNKNOWN, readingsWarning].filter(Boolean).join(' ')
       : readingsWarning;
-    const rgba = renderPalette(celsius, this.range, settings.palette);
-    if (analysis?.isotherm)
-      paintIsotherms(rgba, celsius, decoded.uncertain, [
+    const rgba = renderPalette(shown.celsius, range, settings.palette);
+    if (analysis?.isotherm && display !== 'difference')
+      paintIsotherms(rgba, shown.celsius, shown.uncertain, [
         { kind: 'above', celsius: analysis.threshold, color: [255, 0, 0] },
       ]);
     const selected = analysis?.objects.find((o) => o.id === analysis.selected && o.kind === 'Area');
     if (analysis?.highlight && selected) {
       const { area } = geometry(selected, image);
-      const grey = renderPalette(celsius, this.range, 'white-hot');
+      const grey = renderPalette(shown.celsius, range, 'white-hot');
       for (let y = 0; y < image.height; y++)
         for (let x = 0; x < image.width; x++) {
           if (x < area.x || x >= area.x + area.width || y < area.y || y >= area.y + area.height) {
@@ -285,17 +378,18 @@ export class FrameRenderer {
           }
         }
     }
-    if (settings.uncertain && decoded.uncertain)
-      for (let i = 0; i < decoded.uncertain.length; i++) {
-        if (decoded.uncertain[i]) rgba.set([255, 0, 255, 255], i * 4);
+    if (settings.uncertain && shown.uncertain)
+      for (let i = 0; i < shown.uncertain.length; i++) {
+        if (shown.uncertain[i]) rgba.set([255, 0, 255, 255], i * 4);
       }
     // rgba is not written to after this point, so the 3D view may keep it.
     this.setSurface({
       width: decoded.width,
       height: decoded.height,
-      celsius,
+      celsius: shown.celsius,
       rgba,
-      range: { ...this.range },
+      range: { ...range },
+      difference: display === 'difference',
       orientation: {
         rotation: settings.rotation,
         mirrorX: settings.mirrorX,
@@ -345,15 +439,11 @@ export class FrameRenderer {
     this.scale.height = 1;
     const values = Float64Array.from(
       { length: 256 },
-      (_, i) => this.range.minCelsius + (i / 255) * (this.range.maxCelsius - this.range.minCelsius),
+      (_, i) => range.minCelsius + (i / 255) * (range.maxCelsius - range.minCelsius),
     );
     this.scale
       .getContext('2d')
-      ?.putImageData(
-        new ImageData(renderPalette(values, this.range, settings.palette), 256, 1),
-        0,
-        0,
-      );
+      ?.putImageData(new ImageData(renderPalette(values, range, settings.palette), 256, 1), 0, 0);
     const thermal: ThermalFrame =
       input.kind === 'thermal'
         ? input.frame
@@ -410,7 +500,11 @@ export class FrameRenderer {
         },
       },
     };
-    this.bounds.textContent = `${formatTemperature(this.range.minCelsius, analysis?.unit ?? 'C')} — ${formatTemperature(this.range.maxCelsius, analysis?.unit ?? 'C')}`;
+    const unit = analysis?.unit ?? 'C';
+    this.bounds.textContent =
+      display === 'difference'
+        ? `${formatDifference(range.minCelsius, unit)} — ${formatDifference(range.maxCelsius, unit)}`
+        : `${formatTemperature(range.minCelsius, unit)} — ${formatTemperature(range.maxCelsius, unit)}`;
   }
   /**
    * A frame of a mode without temperature data: the camera's picture, oriented

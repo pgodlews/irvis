@@ -133,7 +133,10 @@ export function SurfaceView({
           uploaded = identity;
         }
         const range = renderer.range();
-        renderer.render(camera, contour && range ? contourLevels(range, contour, unit) : null);
+        renderer.render(
+          camera,
+          contour && range ? contourLevels(range, contour, unit, frame?.difference ?? false) : null,
+        );
       }
       if (recorder) {
         // Right after drawing, while the WebGPU canvas still holds this frame.

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   cameraProfiles,
@@ -352,6 +352,76 @@ describe('Viewer', () => {
     expect(image.hidden).toBe(false);
     expect(screen.queryByText(NO_WEBGPU)).toBeNull();
     expect(screen.getByLabelText<HTMLSelectElement>('Scale').disabled).toBe(false);
+  });
+
+  it('switches what the colours show, with a reset for the reference or the peaks', async () => {
+    vi.useFakeTimers();
+    let emit!: (frame: RawFrame) => void;
+    const source = backend();
+    source.open = () =>
+      Promise.resolve({
+        device: { id: 'cam', label: 'Camera' },
+        profile,
+        mode: profile.videoModes[0]!,
+        frames: {
+          subscribe: (listener) => {
+            emit = listener;
+            return () => {};
+          },
+        },
+        close: () => Promise.resolve(),
+      });
+    render(
+      <Viewer
+        files={{ saveAs: () => Promise.resolve() }}
+        device="cam"
+        modeId="yuyv-256x384"
+        profile={profile}
+        backend={source}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      await Promise.resolve();
+    });
+    act(() => {
+      emit({
+        kind: 'thermal',
+        frame: {
+          width: 1,
+          height: 1,
+          timestamp: 0,
+          raw: new Uint16Array([18500]),
+          conversion: profile.conversions[0]!.conversion,
+          cameraState: { origin: 'assumed', values: {} },
+          uncertain: null,
+        },
+      });
+      vi.advanceTimersByTime(20);
+    });
+    const show = screen.getByRole('group', { name: 'Show' });
+    expect(within(show).getByRole('button', { name: 'Temperature' })).toHaveProperty(
+      'ariaPressed',
+      'true',
+    );
+    expect(screen.queryByRole('button', { name: 'New reference' })).toBeNull();
+    act(() => {
+      fireEvent.click(within(show).getByRole('button', { name: 'Difference' }));
+      vi.advanceTimersByTime(20);
+    });
+    expect(screen.getByRole('button', { name: 'New reference' })).toBeTruthy();
+    expect(screen.getByText(/Difference · auto range/)).toBeTruthy();
+    act(() => {
+      fireEvent.click(within(show).getByRole('button', { name: 'Peak hold' }));
+      vi.advanceTimersByTime(20);
+    });
+    expect(screen.getByRole('button', { name: 'Reset peaks' })).toBeTruthy();
+    expect(screen.getByText(/Peak hold · Auto range/)).toBeTruthy();
+    fireEvent.click(within(show).getByRole('button', { name: 'Temperature' }));
+    expect(screen.queryByRole('button', { name: 'Reset peaks' })).toBeNull();
   });
 });
 

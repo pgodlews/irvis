@@ -101,3 +101,4 @@ Read this index before deciding anything: it tells you cheaply whether the quest
 | [The desktop app keeps its library in userData and saves copies through the system's save dialog](architecture.md#the-desktop-app-keeps-its-library-in-userdata-and-saves-copies-through-the-systems-save-dialog) | [architecture.md](architecture.md) | decided |
 | [The 3D view draws the flat view's frame with WebGPU and only displays](architecture.md#the-3d-view-draws-the-flat-views-frame-with-webgpu-and-only-displays) | [architecture.md](architecture.md) | decided |
 | [Published colour maps join the palettes as sampled stops](architecture.md#published-colour-maps-join-the-palettes-as-sampled-stops) | [architecture.md](architecture.md) | decided |
+| [Difference and peak hold change only the colours](architecture.md#difference-and-peak-hold-change-only-the-colours) | [architecture.md](architecture.md) | decided |

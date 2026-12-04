@@ -5,6 +5,8 @@ import type { AnalysisSettings } from './measurements.ts';
 /** File metadata is untrusted; restore only validated display values. */
 export function recordedView(view: ViewStateValues, fallback: ViewSettings): ViewSettings {
   const config = structuredClone(fallback);
+  // A recording's appearance is its temperatures, as it was recorded.
+  delete config.display;
   const palette = PALETTES.find((p) => p.id === view['palette']);
   if (palette) config.palette = palette.id;
   const range = view['range'] as Record<string, unknown> | null;

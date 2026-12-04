@@ -716,3 +716,14 @@ Five palettes follow the six of the feature list: Inferno, Magma, Plasma and Vir
 The stops were taken from the published data, not from another viewer: `colormaps.py` of BIDS/colormap and `turbo_colormap.py` of Google's publication, both listed in `NOTICE`.
 
 **Rejected:** the 256 published colours as literal tables, which the stop decision already rejected; fewer stops with a tolerance of two levels (11 to 20 stops), because one level keeps the maps indistinguishable from their published form for only a few more stops; Cividis, because Viridis already covers colour blindness and Cividis's licence is not stated as plainly; copying stops from another thermal viewer, because their licences may not allow it in an MIT project.
+
+## Difference and peak hold change only the colours
+
+Status: decided
+
+Show offers two views derived from the temperatures besides the temperatures themselves: Difference, each pixel's change since a reference frame, to see what warms or cools, and Peak hold, each pixel's highest temperature since it started, to see where a hot spot has been. Both change only what is coloured: the palette image, the colour bar, the 3D view and an MP4 exported with the current appearance. Readings, markers, alarms, photos and recordings stay on the live, corrected temperatures, because each of them is defined as a temperature of the current frame, the alarm must not fire on a peak that has gone, and the stored frames must still hold temperatures. Capture photo is turned off outside Temperature, because a photo would store the live temperatures under an image that shows something else. The derived values are computed on the CPU from the corrected temperatures, one subtraction or comparison per pixel. An uncertain reading never enters a reference or a peak, so a pixel the reconstruction could not resolve cannot leave a false peak behind.
+
+A difference's colour range is centred on no change and grows with the largest change, in tenths of a kelvin and at least ±0.5 K, so the colour of no change is fixed and the range does not jitter with noise; the temperatures' own range is kept for when Temperature is chosen again. The state is reset with a new reference, a new source, a new frame size or a change of host correction, because a difference across any of them would show the change of settings rather than of the scene.
+
+**Rejected:** derived values in the readings, because a marker would then show a number that is not a temperature next to labels that are; storing the mode in photos and recordings, because neither stores the reference or the peaks it would need; a separate diverging palette for Difference, because the eleven palettes already serve and adding one would change the palette list and its hashes; a manual or locked range for Difference, because the bounds the user sets are temperatures.
+

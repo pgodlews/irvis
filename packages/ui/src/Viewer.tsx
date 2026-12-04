@@ -40,7 +40,13 @@ import {
   type SnapshotOptions,
 } from '@irvis/core';
 import { Icon } from './Icon.tsx';
-import { FrameRenderer, type ViewSettings } from './render.ts';
+import { FrameRenderer, type DisplayMode, type ViewSettings } from './render.ts';
+
+const DISPLAY_MODES: readonly (readonly [DisplayMode, string])[] = [
+  ['live', 'Temperature'],
+  ['difference', 'Difference'],
+  ['peak', 'Peak hold'],
+];
 import type { SurfaceFrame } from './surface.ts';
 import { SurfaceView, type SurfaceSource } from './SurfaceView.tsx';
 
@@ -96,6 +102,7 @@ export function Viewer({
     uncertain: false,
     gain: 'high',
     analysis: initialAnalysis,
+    display: { mode: 'live', generation: 0 },
   });
   const playbackCorrectionOverride = useRef(false);
   const playbackRef = useRef<RecordingPlayer | null>(null);
@@ -390,6 +397,7 @@ export function Viewer({
   const imageView = viewMode?.layout === null && !photoName;
   // The 3D view needs temperatures, so an image-only mode always shows flat.
   const showSurface = view3d && !imageView && hasFrame;
+  const displayMode = settings.display?.mode ?? 'live';
   // The profile's camera commands are for its own modes; another may be another camera's.
   const controls = !imageView || !viewMode || profile.videoModes.includes(viewMode);
   /** The unrotated image pixel at a client position, when the canvas shows temperatures. */
@@ -644,11 +652,15 @@ export function Viewer({
                   Waiting for frames
                 </output>
                 <span>
-                  {settings.locked
-                    ? 'Locked scale'
-                    : rangeMode === 'manual'
-                      ? 'Manual range'
-                      : 'Auto range'}{' '}
+                  {displayMode === 'difference'
+                    ? 'Difference · auto range'
+                    : `${displayMode === 'peak' ? 'Peak hold · ' : ''}${
+                        settings.locked
+                          ? 'Locked scale'
+                          : rangeMode === 'manual'
+                            ? 'Manual range'
+                            : 'Auto range'
+                      }`}{' '}
                   · {unitSymbol(settings.analysis!.unit)}
                 </span>
               </div>
@@ -707,6 +719,43 @@ export function Viewer({
                   </button>
                 ))}
               </div>
+            )}
+            {!imageView && (
+              <div className="segmented" role="group" aria-label="Show">
+                {DISPLAY_MODES.map(([value, label]) => (
+                  <button
+                    key={value}
+                    aria-pressed={displayMode === value}
+                    onClick={() =>
+                      setSettings((s) => ({
+                        ...s,
+                        display: {
+                          mode: value,
+                          generation: (s.display?.generation ?? 0) + 1,
+                        },
+                      }))
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {!imageView && displayMode !== 'live' && (
+              <button
+                className="display-reset"
+                onClick={() =>
+                  setSettings((s) => ({
+                    ...s,
+                    display: {
+                      mode: displayMode,
+                      generation: (s.display?.generation ?? 0) + 1,
+                    },
+                  }))
+                }
+              >
+                {displayMode === 'difference' ? 'New reference' : 'Reset peaks'}
+              </button>
             )}
             {!imageView && (
               <label className="switch-label">
@@ -802,7 +851,19 @@ export function Viewer({
             </div>
             <div className="action-row" role="group" aria-label="Tools">
               <button
-                disabled={!photoLibrary || !hasFrame || !!failure || savingPhoto || imageView}
+                disabled={
+                  !photoLibrary ||
+                  !hasFrame ||
+                  !!failure ||
+                  savingPhoto ||
+                  imageView ||
+                  displayMode !== 'live'
+                }
+                title={
+                  displayMode === 'live'
+                    ? undefined
+                    : 'A photo keeps temperatures; choose Temperature under Show to capture one.'
+                }
                 onClick={() => void capturePhoto()}
               >
                 <Icon name="photo" />

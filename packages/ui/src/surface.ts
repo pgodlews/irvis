@@ -21,6 +21,8 @@ export interface SurfaceFrame {
   range: TemperatureRange;
   orientation: Orientation;
   palette: PaletteId;
+  /** True when `celsius` and `range` are changes since a reference, in kelvin. */
+  difference?: boolean;
   /** The measurement objects and the selected one's id, for the line over time. */
   measurements: readonly Measurement[];
   selected: number | null;
@@ -102,18 +104,21 @@ export function surfaceGrid(frame: SurfaceFrame): SurfaceGrid {
  * Contour lines every `step` degrees of `unit`, at whole multiples of it
  * (20.0, 20.5, 21.0 °C for a step of 0.5 °C): the level of a height h is
  * `offset + scale × h`, and a line is drawn wherever the level is a whole
- * number. Heights clamped at the range's ends get no lines of their own.
+ * number. Heights clamped at the range's ends get no lines of their own. For a
+ * `difference` the levels are changes, so 0 is no change in every unit.
  */
 export function contourLevels(
   range: TemperatureRange,
   step: number,
   unit: TemperatureUnit,
+  difference = false,
 ): { offset: number; scale: number } {
   const span = range.maxCelsius - range.minCelsius;
+  // A difference has no zero point to move: 1 K is 1 °C and 1.8 °F.
   const lowest =
     unit === 'F'
-      ? range.minCelsius * 1.8 + 32
-      : unit === 'K'
+      ? range.minCelsius * 1.8 + (difference ? 0 : 32)
+      : unit === 'K' && !difference
         ? range.minCelsius + 273.15
         : range.minCelsius;
   const degrees = unit === 'F' ? span * 1.8 : span;
@@ -125,8 +130,9 @@ export const LINE_HISTORY = 200;
 
 /**
  * The line the line over time follows: the selected measurement if it is a
- * line, else the first line; null without one. `key` changes when the line or
- * the frame size does, which starts a new history.
+ * line, else the first line; null without one. `key` changes when the line,
+ * the frame size or whether the frame holds differences does, which starts a
+ * new history.
  */
 export function historyLine(
   frame: SurfaceFrame,
@@ -136,7 +142,7 @@ export function historyLine(
   if (!line) return null;
   const { from, to } = geometry(line, frame);
   return {
-    key: `${line.id}:${from.x},${from.y}:${to.x},${to.y}:${frame.width}x${frame.height}`,
+    key: `${line.id}:${from.x},${from.y}:${to.x},${to.y}:${frame.width}x${frame.height}:${frame.difference ? 'difference' : 'temperature'}`,
     from,
     to,
   };
