@@ -12,17 +12,19 @@ The browser adapter requests persistence and estimates uncompressed capacity bef
 
 `exportMp4` reads `.irvis` frames sequentially, accumulates view-state changes, calls a supplied renderer and awaits each Mediabunny `CanvasSource.add`. H.264 uses WebCodecs, with a 4 Mbps target. Silent exports contain only video. Optional audio comes from version 2 mono PCM packets recorded by an AudioWorklet. Each packet carries its host-clock timestamp and CRC, and is flushed before acknowledgment; at most two packets are outstanding. Export crops/pads audio to the thermal timeline, resamples to 44.1 kHz and encodes AAC at 128 kbps. Microphone tracks stop immediately on Stop, errors or unmount. See [audio sidecar format](../audio-sidecar-format.md) for timing, recovery, queue limits and version 1 compatibility. Export buffers its result in memory. `saveRecordingFile(name, source)`, the browser's `HostFiles.saveAs`, streams a ByteSource to a save picker in 1 MiB chunks during a click (`navigator.userActivation.isActive`), or creates a download Blob when the picker is unavailable. A cancelled picker (`AbortError`) resolves without saving; any other picker failure rejects. `test/files.test.ts` covers the missing OPFS and the cancelled picker.
 
+`startCanvasRecording(canvas)` records whatever a host draws into a canvas, for the 3D view's Record video. It opens a Mediabunny MP4 `Output` on a `BufferTarget` with one `CanvasSource` (H.264, 6 Mbps, 30 fps). `capture(seconds)` adds the canvas as it is at that moment unless the previous frame is still being encoded or less than a frame's time has passed, and rounds the timestamp to the 30 fps grid, so a skipped frame leaves a gap instead of drifting. `stop()` waits for the pending frame, finalizes and returns the bytes; an encoding failure cancels the output and makes `stop()` reject. `cancel()` drops the output. The canvas must keep its size, which must be even. `canRecordCanvas()` reports whether `VideoEncoder` exists.
+
 ## Configuration
 
 Mediabunny is distributed under MPL-2.0 (the installed package's LICENSE); no library source is modified. Its transitive WebCodecs declarations conflict with TypeScript 6's DOM declarations, so only the media package disables declaration-library checking and adds `ESNext.Disposable`. Application source remains strictly checked.
 
 ## Failure modes
 
-Invalid offsets and lengths throw `Invalid byte range.` A Worker sink rejects overlapping or closed calls with `Storage is closed or busy.` Storage quota and permission errors propagate to the viewer. Export without WebCodecs throws `MP4 export requires WebCodecs VideoEncoder.` Empty recordings throw `Recording contains no complete frames.`
+Invalid offsets and lengths throw `Invalid byte range.` A Worker sink rejects overlapping or closed calls with `Storage is closed or busy.` Storage quota and permission errors propagate to the viewer. Export without WebCodecs throws `MP4 export requires WebCodecs VideoEncoder.`, and a canvas recording `Recording a video requires WebCodecs VideoEncoder.` Empty recordings throw `Recording contains no complete frames.`
 
 ## Tests
 
-`test/recorder.test.ts` covers bounded submissions, independent frame copies, lossless values, supplied timestamps, durable-prefix crash recovery, the one-second stall deadline, and Blob slicing. `test/audio-sidecar.test.ts` checks packet alignment and recovery at every truncated tail offset. `test/browser.mjs` uses Playwright Chromium and ffprobe to exercise OPFS recording, playback, silent/audio MP4, track cleanup, annotations and deletion.
+`test/recorder.test.ts` covers bounded submissions, independent frame copies, lossless values, supplied timestamps, durable-prefix crash recovery, the one-second stall deadline, and Blob slicing. `test/audio-sidecar.test.ts` checks packet alignment and recovery at every truncated tail offset. `test/canvas-recorder.test.ts` covers the missing WebCodecs check. The canvas recorder's encoding is checked by hand in Chromium (a 3D recording decodes in a video element with the expected duration and size). `test/browser.mjs` uses Playwright Chromium and ffprobe to exercise OPFS recording, playback, silent/audio MP4, track cleanup, annotations and deletion.
 
 ## See also
 

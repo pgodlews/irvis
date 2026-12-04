@@ -610,7 +610,13 @@ export function Viewer({
                       }),
                 }}
               />
-              {showSurface && <SurfaceView source={surfaceSource} />}
+              {showSurface && (
+                <SurfaceView
+                  source={surfaceSource}
+                  unit={settings.analysis!.unit}
+                  saveAs={files.saveAs}
+                />
+              )}
               {!hasFrame && (
                 <div className="empty-view">
                   <span className="empty-icon">

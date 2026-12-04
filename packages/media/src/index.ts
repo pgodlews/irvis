@@ -124,4 +124,10 @@ export function createBrowserRecordingStorage(): RecordingStorage | undefined {
   };
 }
 export { exportMp4, saveRecordingFile } from './export.ts';
+export {
+  CANVAS_RECORDING_FPS,
+  canRecordCanvas,
+  startCanvasRecording,
+  type CanvasRecorder,
+} from './canvas-recorder.ts';
 export { startMicrophone, type MicrophoneRecording } from './microphone.ts';

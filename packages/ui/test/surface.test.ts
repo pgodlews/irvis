@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { cameraProfiles, type ThermalFrame } from '@irvis/core';
+import { cameraProfiles, renderPalette, type ThermalFrame } from '@irvis/core';
 import { orientPhoto } from '../src/photos.ts';
+import { surfaceVideoName } from '../src/SurfaceView.tsx';
 import {
   DEFAULT_SURFACE_CAMERA,
+  contourLevels,
+  historyGrid,
+  historyLine,
+  lineProfile,
   lookAt,
   multiply,
   surfaceEye,
@@ -27,6 +32,9 @@ function frame(orientation = { rotation: 0, mirrorX: false, mirrorY: false }): S
     rgba,
     range: { minCelsius: 0, maxCelsius: W * H - 1 },
     orientation,
+    palette: 'iron',
+    measurements: [],
+    selected: null,
   };
 }
 
@@ -117,5 +125,72 @@ describe('3D surface camera', () => {
     const scale = new Float32Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]);
     // Scale first, then translate.
     expect(transform(multiply(translate, scale), [1, 1, 1]).slice(0, 3)).toEqual([4, 5, 6]);
+  });
+});
+
+describe('3D surface contours', () => {
+  it('puts a line at every whole multiple of the step in the display unit', () => {
+    const range = { minCelsius: 20, maxCelsius: 30 };
+    const level = (h: number, step: number, unit: 'C' | 'F' | 'K') => {
+      const { offset, scale } = contourLevels(range, step, unit);
+      return offset + scale * h;
+    };
+    // 20 °C at the bottom is level 40 of 0.5 °C, 30 °C at the top level 60.
+    expect(level(0, 0.5, 'C')).toBeCloseTo(40, 9);
+    expect(level(1, 0.5, 'C')).toBeCloseTo(60, 9);
+    expect(level(0.25, 2, 'C')).toBeCloseTo(11.25, 9); // 22.5 °C
+    // 68 °F to 86 °F in steps of 5 °F: 13.6 to 17.2.
+    expect(level(0, 5, 'F')).toBeCloseTo(13.6, 9);
+    expect(level(1, 5, 'F')).toBeCloseTo(17.2, 9);
+    // 293.15 K to 303.15 K in steps of 1 K.
+    expect(level(0, 1, 'K')).toBeCloseTo(293.15, 9);
+    expect(level(1, 1, 'K')).toBeCloseTo(303.15, 9);
+  });
+});
+
+describe('3D line over time', () => {
+  const line = { id: 7, kind: 'Line' as const, x: 0, y: 0, x2: 100, y2: 0 };
+
+  it('follows the selected line, else the first, and never a point or an area', () => {
+    const f = frame();
+    expect(historyLine(f)).toBeNull();
+    f.measurements = [{ id: 1, kind: 'Point', x: 50, y: 50, x2: 50, y2: 50 }];
+    expect(historyLine(f)).toBeNull();
+    f.measurements = [...f.measurements, line, { ...line, id: 9, y: 100, y2: 100 }];
+    expect(historyLine(f)).toMatchObject({ from: { x: 0, y: 0 }, to: { x: W - 1, y: 0 } });
+    f.selected = 9;
+    expect(historyLine(f)).toMatchObject({ from: { x: 0, y: H - 1 }, to: { x: W - 1, y: H - 1 } });
+    // Moving the line starts a new history.
+    const before = historyLine(f)!.key;
+    f.measurements = [line, { ...line, id: 9, y: 50, y2: 100 }];
+    expect(historyLine(f)!.key).not.toBe(before);
+  });
+
+  it('reads the temperatures along the line from its start to its end', () => {
+    const f = frame();
+    f.measurements = [line];
+    expect(Array.from(lineProfile(f, historyLine(f)!))).toEqual([0, 1, 2, 3]);
+    const back = { ...line, x: 100, x2: 0, y: 100, y2: 100 };
+    f.measurements = [back];
+    expect(Array.from(lineProfile(f, historyLine(f)!))).toEqual([11, 10, 9, 8]);
+  });
+
+  it('stacks the rows with the newest last, heights within the range and palette colours', () => {
+    const range = { minCelsius: 0, maxCelsius: 10 };
+    const rows = [Float64Array.from([0, 5, 10]), Float64Array.from([-5, Number.NaN, 20])];
+    const grid = historyGrid(rows, range, 'rainbow');
+    expect([grid.width, grid.height]).toEqual([3, 2]);
+    expect(Array.from(grid.heights)).toEqual([0, 0.5, 1, 0, 0, 1]);
+    const values = Float64Array.from([0, 5, 10, -5, Number.NaN, 20]);
+    expect(Array.from(grid.rgba)).toEqual(
+      Array.from(new Uint8Array(renderPalette(values, range, 'rainbow').buffer)),
+    );
+    expect(grid.range).toEqual(range);
+  });
+});
+
+describe('3D video', () => {
+  it('names a recording after the local date and time', () => {
+    expect(surfaceVideoName(new Date(2026, 11, 4, 9, 5, 7))).toBe('irvis-3d-20261204-090507.mp4');
   });
 });

@@ -359,6 +359,27 @@ h2 {
   text-align: center;
   color: #c8cad1;
 }
+.surface-note {
+  bottom: 64px;
+  pointer-events: none;
+}
+.surface-controls .segmented button {
+  min-height: 26px;
+  padding: 3px 10px;
+}
+.surface-controls select {
+  font-size: 12px;
+}
+.surface-controls button.surface-recording {
+  color: #fff;
+  background: #b3261e;
+  border-color: #b3261e;
+}
+.surface-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: #ff8a80;
+}
 .empty-view {
   position: absolute;
   inset: 0;

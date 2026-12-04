@@ -1,4 +1,11 @@
-import type { TemperatureRange } from '@irvis/core';
+import {
+  measureLine,
+  renderPalette,
+  type PaletteId,
+  type TemperatureRange,
+  type TemperatureUnit,
+} from '@irvis/core';
+import { geometry, type Measurement } from './measurements.ts';
 import type { Orientation } from './pointer.ts';
 
 /**
@@ -13,6 +20,10 @@ export interface SurfaceFrame {
   rgba: Uint8ClampedArray;
   range: TemperatureRange;
   orientation: Orientation;
+  palette: PaletteId;
+  /** The measurement objects and the selected one's id, for the line over time. */
+  measurements: readonly Measurement[];
+  selected: number | null;
 }
 
 /** The frame turned as the flat view shows it, ready to upload as two textures. */
@@ -22,6 +33,8 @@ export interface SurfaceGrid {
   /** 0 at the colour range's lower bound, 1 at its upper bound, clamped; 0 without a temperature. */
   heights: Float32Array<ArrayBuffer>;
   rgba: Uint8Array<ArrayBuffer>;
+  /** The colour range the heights span, for contour lines. */
+  range: TemperatureRange;
 }
 
 /** Where the viewer looks from: angles in radians, distance in grid half-widths. */
@@ -82,8 +95,90 @@ export function surfaceGrid(frame: SurfaceFrame): SurfaceGrid {
       heights[to] = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
       colours.set(rgba.subarray(from * 4, from * 4 + 4), to * 4);
     }
-  return { width: w, height: h, heights, rgba: colours };
+  return { width: w, height: h, heights, rgba: colours, range: { ...range } };
 }
+
+/**
+ * Contour lines every `step` degrees of `unit`, at whole multiples of it
+ * (20.0, 20.5, 21.0 °C for a step of 0.5 °C): the level of a height h is
+ * `offset + scale × h`, and a line is drawn wherever the level is a whole
+ * number. Heights clamped at the range's ends get no lines of their own.
+ */
+export function contourLevels(
+  range: TemperatureRange,
+  step: number,
+  unit: TemperatureUnit,
+): { offset: number; scale: number } {
+  const span = range.maxCelsius - range.minCelsius;
+  const lowest =
+    unit === 'F'
+      ? range.minCelsius * 1.8 + 32
+      : unit === 'K'
+        ? range.minCelsius + 273.15
+        : range.minCelsius;
+  const degrees = unit === 'F' ? span * 1.8 : span;
+  return { offset: lowest / step, scale: degrees / step };
+}
+
+/** How many frames the line over time keeps: 8 s of a 25 fps camera. */
+export const LINE_HISTORY = 200;
+
+/**
+ * The line the line over time follows: the selected measurement if it is a
+ * line, else the first line; null without one. `key` changes when the line or
+ * the frame size does, which starts a new history.
+ */
+export function historyLine(
+  frame: SurfaceFrame,
+): { key: string; from: { x: number; y: number }; to: { x: number; y: number } } | null {
+  const lines = frame.measurements.filter((m) => m.kind === 'Line');
+  const line = lines.find((m) => m.id === frame.selected) ?? lines[0];
+  if (!line) return null;
+  const { from, to } = geometry(line, frame);
+  return {
+    key: `${line.id}:${from.x},${from.y}:${to.x},${to.y}:${frame.width}x${frame.height}`,
+    from,
+    to,
+  };
+}
+
+/** The temperatures along `line` in a frame, from its start to its end; NaN where there is none. */
+export function lineProfile(
+  frame: SurfaceFrame,
+  line: { from: { x: number; y: number }; to: { x: number; y: number } },
+): Float64Array {
+  return measureLine(
+    { width: frame.width, height: frame.height, celsius: frame.celsius, uncertain: null },
+    line.from,
+    line.to,
+  ).celsius;
+}
+
+/**
+ * The line over time as a grid: one column per point along the line, one row
+ * per frame with the newest last (nearest the default eye), heights within the
+ * colour range and colours from the palette, as the image surface has them.
+ */
+export function historyGrid(
+  rows: readonly Float64Array[],
+  range: TemperatureRange,
+  palette: PaletteId,
+): SurfaceGrid {
+  const width = rows[0]?.length ?? 0;
+  const values = new Float64Array(width * rows.length);
+  rows.forEach((row, i) => values.set(row, i * width));
+  const span = range.maxCelsius - range.minCelsius;
+  const heights = new Float32Array(values.length);
+  for (let i = 0; i < values.length; i++) {
+    const value = (values[i]! - range.minCelsius) / span;
+    heights[i] = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+  }
+  const rgba = new Uint8Array(renderPalette(values, range, palette).buffer);
+  return { width, height: rows.length, heights, rgba, range: { ...range } };
+}
+
+/** Contour steps the views offer, in degrees of the display unit; 0 is off. */
+export const CONTOUR_STEPS = [0, 0.5, 1, 2, 5] as const;
 
 /** Column-major 4 × 4 matrices, as WGSL's `mat4x4f` reads them. */
 export type Matrix = Float32Array<ArrayBuffer>;
@@ -197,6 +292,8 @@ struct View {
   matrix: mat4x4f,
   // width, height, height scale, unused
   grid: vec4f,
+  // contour level = x + y × height; z is 1 when contour lines are on
+  contour: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var heights: texture_2d<f32>;
@@ -206,6 +303,7 @@ struct Varyings {
   @builtin(position) position: vec4f,
   @location(0) colour: vec3f,
   @location(1) normal: vec3f,
+  @location(2) height: f32,
 }
 
 fn heightAt(x: i32, y: i32) -> f32 {
@@ -227,10 +325,11 @@ fn vertexMain(@builtin(vertex_index) index: u32) -> Varyings {
   // The longer side spans -1 to 1; image rows grow downwards, the surface's y upwards.
   let spacing = 2.0 / max(view.grid.x - 1.0, view.grid.y - 1.0);
   let scale = view.grid.z;
+  let level = heightAt(x, y);
   let position = vec3f(
     (f32(x) - (view.grid.x - 1.0) / 2.0) * spacing,
     ((view.grid.y - 1.0) / 2.0 - f32(y)) * spacing,
-    heightAt(x, y) * scale,
+    level * scale,
   );
   let slopeX = (heightAt(x + 1, y) - heightAt(x - 1, y)) * scale / (2.0 * spacing);
   let slopeY = (heightAt(x, y - 1) - heightAt(x, y + 1)) * scale / (2.0 * spacing);
@@ -238,6 +337,7 @@ fn vertexMain(@builtin(vertex_index) index: u32) -> Varyings {
   out.position = view.matrix * vec4f(position, 1.0);
   out.colour = textureLoad(colours, vec2i(x, y), 0).rgb;
   out.normal = vec3f(-slopeX, -slopeY, 1.0);
+  out.height = level;
   return out;
 }
 
@@ -245,7 +345,11 @@ fn vertexMain(@builtin(vertex_index) index: u32) -> Varyings {
 fn fragmentMain(in: Varyings) -> @location(0) vec4f {
   let light = normalize(vec3f(-0.4, -0.5, 0.75));
   let shade = 0.7 + 0.3 * max(dot(normalize(in.normal), light), 0.0);
-  return vec4f(in.colour * shade, 1.0);
+  // A line about one screen pixel wide wherever the level crosses a whole number.
+  let level = view.contour.x + view.contour.y * in.height;
+  let distance = abs(fract(level - 0.5) - 0.5) / max(fwidth(level), 1e-6);
+  let line = (1.0 - min(distance, 1.0)) * view.contour.z;
+  return vec4f(mix(in.colour * shade, vec3f(0.0, 0.0, 0.0), line * 0.65), 1.0);
 }
 `;
 
@@ -256,6 +360,7 @@ const SAMPLES = 4;
  * GPUTextureUsage namespaces that hold them.
  */
 const VERTEX_STAGE = 0x1;
+const FRAGMENT_STAGE = 0x2;
 const BUFFER_COPY_DST = 0x8;
 const BUFFER_UNIFORM = 0x40;
 const TEXTURE_COPY_DST = 0x2;
@@ -277,6 +382,7 @@ export class SurfaceRenderer {
   private targets: { width: number; height: number; colour: GPUTexture; depth: GPUTexture } | null =
     null;
   private grid = { width: 0, height: 0 };
+  private shownRange: TemperatureRange | null = null;
   private destroyed = false;
 
   private constructor(device: GPUDevice, canvas: HTMLCanvasElement, context: GPUCanvasContext) {
@@ -288,7 +394,11 @@ export class SurfaceRenderer {
     context.configure({ device, format: this.format, alphaMode: 'premultiplied' });
     this.layout = device.createBindGroupLayout({
       entries: [
-        { binding: 0, visibility: VERTEX_STAGE, buffer: { type: 'uniform' } },
+        {
+          binding: 0,
+          visibility: VERTEX_STAGE | FRAGMENT_STAGE,
+          buffer: { type: 'uniform' },
+        },
         {
           binding: 1,
           visibility: VERTEX_STAGE,
@@ -311,7 +421,7 @@ export class SurfaceRenderer {
       multisample: { count: SAMPLES },
     });
     this.uniforms = device.createBuffer({
-      size: 80,
+      size: 96,
       usage: BUFFER_UNIFORM | BUFFER_COPY_DST,
     });
   }
@@ -356,6 +466,7 @@ export class SurfaceRenderer {
       });
       this.grid = size;
     }
+    this.shownRange = { ...grid.range };
     const size = { width: grid.width, height: grid.height };
     this.device.queue.writeTexture(
       { texture: this.heights! },
@@ -371,7 +482,32 @@ export class SurfaceRenderer {
     );
   }
 
-  render(camera: SurfaceCamera) {
+  /** The colour range of the last grid uploaded, if any. */
+  range(): TemperatureRange | null {
+    return this.shownRange;
+  }
+
+  /** Shows nothing, for when there is no surface to draw. */
+  clear() {
+    if (this.destroyed || this.canvas.width < 1 || this.canvas.height < 1) return;
+    const encoder = this.device.createCommandEncoder();
+    encoder
+      .beginRenderPass({
+        colorAttachments: [
+          {
+            view: this.context.getCurrentTexture().createView(),
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: 'clear',
+            storeOp: 'store',
+          },
+        ],
+      })
+      .end();
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  /** Draws the surface; `contours` from `contourLevels`, or null for none. */
+  render(camera: SurfaceCamera, contours: { offset: number; scale: number } | null = null) {
     const { width, height } = this.canvas;
     if (this.destroyed || !this.bindGroup || width < 1 || height < 1) return;
     if (this.grid.width < 2 || this.grid.height < 2) return;
@@ -397,9 +533,10 @@ export class SurfaceRenderer {
         }),
       };
     }
-    const data = new Float32Array(20);
+    const data = new Float32Array(24);
     data.set(viewProjection(camera, width / height));
     data.set([this.grid.width, this.grid.height, camera.height, 0], 16);
+    if (contours) data.set([contours.offset, contours.scale, 1, 0], 20);
     this.device.queue.writeBuffer(this.uniforms, 0, data);
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({

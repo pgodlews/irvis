@@ -301,6 +301,9 @@ export class FrameRenderer {
         mirrorX: settings.mirrorX,
         mirrorY: settings.mirrorY,
       },
+      palette: settings.palette,
+      measurements: analysis?.objects ?? [],
+      selected: analysis?.selected ?? null,
     });
     this.source.width = decoded.width;
     this.source.height = decoded.height;
