@@ -48,6 +48,8 @@ export interface ViewSettings {
   mirrorX: boolean;
   mirrorY: boolean;
   smooth: boolean;
+  /** The image is drawn sharp with WebGPU over the image canvas; only the viewer reads it. */
+  sharp?: boolean;
   uncertain: boolean;
   gain: string;
   analysis?: AnalysisSettings;
@@ -206,6 +208,12 @@ export class FrameRenderer {
   /** Receives the readings of every thermal frame drawn, for the temperature chart. */
   onReadings: ((sample: ReadingSample) => void) | undefined;
   private source: HTMLCanvasElement;
+  private marks: HTMLCanvasElement;
+  /**
+   * When set, also receives the measurement marks and labels alone, turned and
+   * sized as the image canvas, for a view that draws the image itself (Sharp).
+   */
+  overlay: HTMLCanvasElement | null = null;
   private canvas: HTMLCanvasElement;
   private scale: HTMLCanvasElement;
   private bounds: HTMLElement;
@@ -225,6 +233,7 @@ export class FrameRenderer {
     this.bounds = bounds;
     this.warning = warning;
     this.source = document.createElement('canvas');
+    this.marks = document.createElement('canvas');
   }
   draw(input: RawFrame, profile: CameraProfile, mode: VideoMode, settings: ViewSettings) {
     this.photo = null;
@@ -254,6 +263,7 @@ export class FrameRenderer {
       this.alarmState = null;
       this.onAlarm?.(false);
       this.setSurface(null);
+      this.clearOverlay();
       return;
     }
     let decoded =
@@ -416,36 +426,19 @@ export class FrameRenderer {
       .getContext('2d')
       ?.putImageData(new ImageData(rgba, decoded.width, decoded.height), 0, 0);
     const overlay = this.source.getContext('2d');
-    if (overlay && analysis && result) {
-      overlay.strokeStyle = 'white';
-      overlay.fillStyle = 'white';
-      overlay.lineWidth = 1;
-      for (const object of analysis.objects) {
-        const { from, to, area } = geometry(object, image);
-        overlay.strokeStyle = object.id === analysis.selected ? '#00ff80' : 'white';
-        if (object.kind === 'Area') overlay.strokeRect(area.x, area.y, area.width, area.height);
-        if (object.kind === 'Line') {
-          overlay.beginPath();
-          overlay.moveTo(from.x, from.y);
-          overlay.lineTo(to.x, to.y);
-          overlay.stroke();
-        }
-      }
-      for (const marker of result.markers) {
-        // A marker of the selected object is green, like its shape.
-        overlay.strokeStyle =
-          marker.object !== undefined && marker.object === analysis.selected ? '#00ff80' : 'white';
-        overlay.lineWidth = 1;
-        overlay.beginPath();
-        overlay.moveTo(marker.x - 3, marker.y);
-        overlay.lineTo(marker.x + 3, marker.y);
-        overlay.moveTo(marker.x, marker.y - 3);
-        overlay.lineTo(marker.x, marker.y + 3);
-        overlay.stroke();
-      }
+    if (overlay && analysis && result) this.drawMarks(overlay, analysis, result.markers, image);
+    if (this.overlay) {
+      this.marks.width = decoded.width;
+      this.marks.height = decoded.height;
+      const marks = this.marks.getContext('2d');
+      if (marks && analysis && result) this.drawMarks(marks, analysis, result.markers, image);
     }
     this.present(decoded.width, decoded.height, settings);
-    if (result?.markers.length) this.drawLabels(result.markers, image, settings);
+    if (result?.markers.length) this.drawLabels(result.markers, image, settings, this.canvas);
+    if (this.overlay) {
+      this.present(decoded.width, decoded.height, settings, this.marks, this.overlay);
+      if (result?.markers.length) this.drawLabels(result.markers, image, settings, this.overlay);
+    }
     this.scale.width = 256;
     this.scale.height = 1;
     const values = Float64Array.from(
@@ -535,6 +528,10 @@ export class FrameRenderer {
     this.alarmState = null;
     this.onAlarm?.(false);
     this.setSurface(null);
+    this.clearOverlay();
+  }
+  private clearOverlay() {
+    this.overlay?.getContext('2d')?.clearRect(0, 0, this.overlay.width, this.overlay.height);
   }
   private setSurface(frame: SurfaceFrame | null) {
     this.surface = frame;
@@ -543,6 +540,40 @@ export class FrameRenderer {
   /** The last thermal frame drawn, for a 3D view that opens between frames. */
   surfaceFrame(): SurfaceFrame | null {
     return this.surface;
+  }
+  /** Measurement shapes and marker crosses, in image pixels, as the image canvas has them. */
+  private drawMarks(
+    overlay: CanvasRenderingContext2D,
+    analysis: AnalysisSettings,
+    markers: Marker[],
+    image: { width: number; height: number },
+  ) {
+    overlay.strokeStyle = 'white';
+    overlay.fillStyle = 'white';
+    overlay.lineWidth = 1;
+    for (const object of analysis.objects) {
+      const { from, to, area } = geometry(object, image);
+      overlay.strokeStyle = object.id === analysis.selected ? '#00ff80' : 'white';
+      if (object.kind === 'Area') overlay.strokeRect(area.x, area.y, area.width, area.height);
+      if (object.kind === 'Line') {
+        overlay.beginPath();
+        overlay.moveTo(from.x, from.y);
+        overlay.lineTo(to.x, to.y);
+        overlay.stroke();
+      }
+    }
+    for (const marker of markers) {
+      // A marker of the selected object is green, like its shape.
+      overlay.strokeStyle =
+        marker.object !== undefined && marker.object === analysis.selected ? '#00ff80' : 'white';
+      overlay.lineWidth = 1;
+      overlay.beginPath();
+      overlay.moveTo(marker.x - 3, marker.y);
+      overlay.lineTo(marker.x + 3, marker.y);
+      overlay.moveTo(marker.x, marker.y - 3);
+      overlay.lineTo(marker.x, marker.y + 3);
+      overlay.stroke();
+    }
   }
   /**
    * Writes each marker's temperature on the visible canvas after `present`, so
@@ -553,8 +584,9 @@ export class FrameRenderer {
     markers: Marker[],
     image: { width: number; height: number },
     orientation: Orientation,
+    target: HTMLCanvasElement,
   ) {
-    const ctx = this.canvas.getContext('2d');
+    const ctx = target.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.font = '8px sans-serif';
@@ -571,26 +603,32 @@ export class FrameRenderer {
       if (labelled.has(key)) return;
       labelled.add(key);
       const width = Math.ceil(ctx.measureText(marker.label).width);
-      const { x, y } = placeLabel(at[i]!, width, this.canvas, taken);
+      const { x, y } = placeLabel(at[i]!, width, target, taken);
       // Outlined in black so it reads on a hot and a cold background alike.
       ctx.strokeText(marker.label, x, y);
       ctx.fillText(marker.label, x, y);
     });
   }
   /** Draws the source canvas onto the visible one, rotated, mirrored and smoothed as set. */
-  private present(width: number, height: number, settings: ViewSettings) {
+  private present(
+    width: number,
+    height: number,
+    settings: ViewSettings,
+    from: HTMLCanvasElement = this.source,
+    to: HTMLCanvasElement = this.canvas,
+  ) {
     const quarter = settings.rotation % 180 !== 0;
-    this.canvas.width = quarter ? height : width;
-    this.canvas.height = quarter ? width : height;
-    const ctx = this.canvas.getContext('2d');
+    to.width = quarter ? height : width;
+    to.height = quarter ? width : height;
+    const ctx = to.getContext('2d');
     if (ctx) {
       ctx.imageSmoothingEnabled = settings.smooth;
-      ctx.translate(this.canvas.width / 2, this.canvas.height / 2);
+      ctx.translate(to.width / 2, to.height / 2);
       ctx.rotate((settings.rotation * Math.PI) / 180);
       ctx.scale(settings.mirrorX ? -1 : 1, settings.mirrorY ? -1 : 1);
-      ctx.drawImage(this.source, -width / 2, -height / 2);
+      ctx.drawImage(from, -width / 2, -height / 2);
     }
-    this.canvas.style.imageRendering = settings.smooth ? 'auto' : 'pixelated';
+    to.style.imageRendering = settings.smooth ? 'auto' : 'pixelated';
   }
   recordingFrame() {
     return this.recorded;

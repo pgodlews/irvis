@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { memoryByteSource, type ByteSource, type TemperatureUnit } from '@irvis/core';
 import { canRecordCanvas, startCanvasRecording, type CanvasRecorder } from '@irvis/media';
 import {
-  CONTOUR_STEPS,
   DEFAULT_SURFACE_CAMERA,
   LINE_HISTORY,
   SURFACE_DISTANCE,
@@ -36,7 +35,6 @@ export const WAITING_FOR_FRAMES = 'Waiting for more frames of the line.';
 
 const clamp = (value: number, range: { min: number; max: number }) =>
   Math.min(range.max, Math.max(range.min, value));
-const SYMBOL: Record<TemperatureUnit, string> = { C: '°C', F: '°F', K: 'K' };
 
 /** `irvis-3d-<date>-<time>.mp4` in local time, for a recorded 3D video. */
 export function surfaceVideoName(date: Date): string {
@@ -57,17 +55,19 @@ interface Controls {
  */
 export function SurfaceView({
   source,
+  contour,
   unit,
   saveAs,
 }: {
   source: SurfaceSource;
+  /** Contour step in degrees of `unit`; 0 for none. */
+  contour: number;
   unit: TemperatureUnit;
   /** Saves a recorded video; without it Record video is unavailable. */
   saveAs?: ((name: string, source: ByteSource) => Promise<void>) | undefined;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [camera, setCamera] = useState<SurfaceCamera>(DEFAULT_SURFACE_CAMERA);
-  const [contour, setContour] = useState<number>(0);
   const [shape, setShape] = useState<SurfaceShape>('image');
   const [message, setMessage] = useState('');
   const [note, setNote] = useState('');
@@ -336,20 +336,6 @@ export function SurfaceView({
               value={camera.height}
               onChange={(e) => setCamera((c) => ({ ...c, height: Number(e.target.value) }))}
             />
-          </label>
-          <label>
-            Contours
-            <select
-              aria-label="Contours"
-              value={contour}
-              onChange={(e) => setContour(Number(e.target.value))}
-            >
-              {CONTOUR_STEPS.map((step) => (
-                <option key={step} value={step}>
-                  {step ? `Every ${step} ${SYMBOL[unit]}` : 'Off'}
-                </option>
-              ))}
-            </select>
           </label>
           <span>Drag to turn, scroll to zoom</span>
           <button

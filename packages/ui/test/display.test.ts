@@ -8,6 +8,7 @@ import {
   type ViewSettings,
 } from '../src/render.ts';
 import { contourLevels, type SurfaceFrame } from '../src/surface.ts';
+import { initialAnalysis } from '../src/measurements.ts';
 
 const values = (a: Float64Array) => Array.from(a, (v) => (Number.isNaN(v) ? 'NaN' : v));
 
@@ -161,5 +162,82 @@ describe('FrameRenderer display modes', () => {
 
     draw([50, 10, 30], { ...settings, display: { mode: 'live', generation: 4 } });
     expect(values(surface!.celsius)).toEqual([50, 10, 30]);
+  });
+});
+
+describe('FrameRenderer marks overlay', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('draws the marks and labels alone on the overlay, turned like the image', () => {
+    const calls = new Map<HTMLCanvasElement, string[]>();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      const log = calls.get(this) ?? [];
+      calls.set(this, log);
+      const record =
+        (name: string) =>
+        (...args: unknown[]) => {
+          log.push(`${name}:${args.filter((a) => typeof a !== 'object').join(',')}`);
+          return name === 'measureText' ? { width: 20 } : undefined;
+        };
+      return new Proxy(
+        { canvas: this },
+        {
+          get: (target, key) =>
+            key === 'canvas' ? target.canvas : typeof key === 'string' ? record(key) : undefined,
+          set: () => true,
+        },
+      ) as unknown as CanvasRenderingContext2D;
+    } as never);
+    vi.stubGlobal('ImageData', class {});
+    const image = document.createElement('canvas');
+    const overlay = document.createElement('canvas');
+    const renderer = new FrameRenderer(
+      image,
+      document.createElement('canvas'),
+      document.createElement('output'),
+      document.createElement('p'),
+    );
+    renderer.overlay = overlay;
+    const profile = cameraProfiles[0]!;
+    renderer.draw(
+      {
+        kind: 'thermal',
+        frame: {
+          width: 4,
+          height: 2,
+          timestamp: 0,
+          raw: Uint16Array.from([1, 2, 3, 4, 5, 6, 7, 8]),
+          conversion: { kind: 'linear', scale: 1, offset: 0 },
+          uncertain: null,
+          cameraState: { origin: 'assumed', values: {} },
+        },
+      },
+      profile,
+      profile.videoModes[0]!,
+      {
+        palette: 'iron',
+        range: null,
+        locked: false,
+        rotation: 90,
+        mirrorX: false,
+        mirrorY: false,
+        smooth: false,
+        uncertain: false,
+        gain: 'high',
+        analysis: { ...initialAnalysis, tracking: { min: false, max: true, centre: false } },
+      },
+    );
+    expect([overlay.width, overlay.height]).toEqual([image.width, image.height]);
+    const drawn = calls.get(overlay)!;
+    // The marks canvas, turned a quarter, then the label of the maximum.
+    expect(drawn).toContain(`rotate:${String(Math.PI / 2)}`);
+    expect(drawn.filter((c) => c.startsWith('drawImage'))).toHaveLength(1);
+    expect(drawn.some((c) => c.startsWith('fillText:8.0 °C'))).toBe(true);
+    expect(drawn.some((c) => c.startsWith('putImageData'))).toBe(false);
   });
 });

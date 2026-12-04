@@ -49,6 +49,8 @@ const DISPLAY_MODES: readonly (readonly [DisplayMode, string])[] = [
 ];
 import type { SurfaceFrame } from './surface.ts';
 import { SurfaceView, type SurfaceSource } from './SurfaceView.tsx';
+import { FlatView } from './FlatView.tsx';
+import { CONTOUR_STEPS } from './surface.ts';
 import { TrendChart } from './TrendChart.tsx';
 import { ReadingHistory } from './trend.ts';
 
@@ -110,6 +112,9 @@ export function Viewer({
   const playbackRef = useRef<RecordingPlayer | null>(null);
   const rendererRef = useRef<FrameRenderer | null>(null);
   const [view3d, setView3d] = useState(false);
+  const [contour, setContour] = useState(0);
+  const [sharpError, setSharpError] = useState('');
+  const overlay = useRef<HTMLCanvasElement>(null);
   const readingHistory = useRef(new ReadingHistory()).current;
   const surfaceSink = useRef<((frame: SurfaceFrame | null) => void) | null>(null);
   // Stable, so the 3D view keeps its graphics device across renders.
@@ -297,6 +302,8 @@ export function Viewer({
     const draw = () => {
       const value = latest.current;
       if (value && (value !== previousFrame || previousSettings !== current.current)) {
+        // Set while Sharp shows the image, which then needs the marks on their own.
+        renderer.overlay = overlay.current;
         try {
           renderer.draw(value.frame, profile, value.mode, {
             ...current.current,
@@ -402,6 +409,8 @@ export function Viewer({
   // The 3D view needs temperatures, so an image-only mode always shows flat.
   const showSurface = view3d && !imageView && hasFrame;
   const displayMode = settings.display?.mode ?? 'live';
+  const showSharp = !!settings.sharp && !showSurface && !imageView && hasFrame;
+  const gpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
   // The profile's camera commands are for its own modes; another may be another camera's.
   const controls = !imageView || !viewMode || profile.videoModes.includes(viewMode);
   /** The unrotated image pixel at a client position, when the canvas shows temperatures. */
@@ -593,38 +602,61 @@ export function Viewer({
                   : `${profile.sensor.width} × ${profile.sensor.height}`}
               </span>
               <span>
-                {settings.smooth ? 'Smooth' : 'Clear'} · {settings.rotation}°
+                {settings.sharp ? 'Sharp' : settings.smooth ? 'Smooth' : 'Clear'} ·{' '}
+                {settings.rotation}°
               </span>
             </div>
             <div className={`view-stage ${hasFrame ? 'has-frame' : ''}`}>
-              <canvas
-                ref={canvas}
-                aria-label="Thermal image"
-                onPointerDown={pointerDown}
-                onPointerMove={pointerMove}
-                onPointerUp={pointerEnd}
-                onPointerCancel={pointerEnd}
-                onLostPointerCapture={pointerEnd}
-                onPointerLeave={() => setOverHandle(null)}
+              <div
+                className="image-layers"
                 hidden={showSurface}
                 style={{
                   width: `${Number(zoom) * 100}%`,
                   height: `${Number(zoom) * 100}%`,
                   maxWidth: Number(zoom) > 1 ? 'none' : '100%',
-                  ...(imageView || !hasFrame
-                    ? {}
-                    : {
-                        cursor: settings.analysis!.objects.some((o) => o.id === overHandle)
-                          ? 'move'
-                          : 'crosshair',
-                        // Scrolling and pinch zoom stay; a double tap adds points, not zoom.
-                        touchAction: 'manipulation',
-                      }),
                 }}
-              />
+              >
+                {showSharp && (
+                  <FlatView
+                    source={surfaceSource}
+                    contour={contour}
+                    unit={settings.analysis!.unit}
+                    onUnavailable={(message) => {
+                      setSharpError(message);
+                      update({ sharp: false });
+                    }}
+                  />
+                )}
+                {showSharp && <canvas ref={overlay} className="image-marks" aria-hidden="true" />}
+                <canvas
+                  ref={canvas}
+                  aria-label="Thermal image"
+                  onPointerDown={pointerDown}
+                  onPointerMove={pointerMove}
+                  onPointerUp={pointerEnd}
+                  onPointerCancel={pointerEnd}
+                  onLostPointerCapture={pointerEnd}
+                  onPointerLeave={() => setOverHandle(null)}
+                  hidden={showSurface}
+                  style={{
+                    // Under Sharp it only takes the pointer; the layers below show the image.
+                    ...(showSharp ? { opacity: 0 } : {}),
+                    ...(imageView || !hasFrame
+                      ? {}
+                      : {
+                          cursor: settings.analysis!.objects.some((o) => o.id === overHandle)
+                            ? 'move'
+                            : 'crosshair',
+                          // Scrolling and pinch zoom stay; a double tap adds points, not zoom.
+                          touchAction: 'manipulation',
+                        }),
+                  }}
+                />
+              </div>
               {showSurface && (
                 <SurfaceView
                   source={surfaceSource}
+                  contour={contour}
                   unit={settings.analysis!.unit}
                   saveAs={files.saveAs}
                 />
@@ -685,6 +717,11 @@ export function Viewer({
               {failure}
             </p>
           )}
+          {sharpError && (
+            <p className="notice error-notice" role="alert">
+              {sharpError}
+            </p>
+          )}
           <p ref={warning} className="notice" role="status" />
           <div className="preview-toolbar">
             <label className="zoom-control">
@@ -701,11 +738,28 @@ export function Viewer({
               </select>
             </label>
             <div className="segmented" role="group" aria-label="Rendering">
-              {['Clear', 'Smooth'].map((value) => (
+              {(['Clear', 'Smooth', 'Sharp'] as const).map((value) => (
                 <button
                   key={value}
-                  aria-pressed={settings.smooth === (value === 'Smooth')}
-                  onClick={() => update({ smooth: value === 'Smooth' })}
+                  aria-pressed={
+                    value === 'Sharp'
+                      ? !!settings.sharp
+                      : !settings.sharp && settings.smooth === (value === 'Smooth')
+                  }
+                  disabled={value === 'Sharp' && (!gpu || imageView)}
+                  title={
+                    value === 'Sharp' && !gpu
+                      ? 'Sharp needs WebGPU, which this browser does not have.'
+                      : undefined
+                  }
+                  onClick={() => {
+                    setSharpError('');
+                    update(
+                      value === 'Sharp'
+                        ? { sharp: true, smooth: false }
+                        : { sharp: false, smooth: value === 'Smooth' },
+                    );
+                  }}
                 >
                   {value}
                 </button>
@@ -723,6 +777,30 @@ export function Viewer({
                   </button>
                 ))}
               </div>
+            )}
+            {!imageView && (
+              <label className="zoom-control">
+                Contours
+                <select
+                  aria-label="Contours"
+                  value={contour}
+                  disabled={!showSurface && !showSharp}
+                  title={
+                    !showSurface && !showSharp
+                      ? 'Contour lines are drawn in Sharp and 3D.'
+                      : undefined
+                  }
+                  onChange={(e) => setContour(Number(e.target.value))}
+                >
+                  {CONTOUR_STEPS.map((step) => (
+                    <option key={step} value={step}>
+                      {step
+                        ? `Every ${String(step)} ${unitSymbol(settings.analysis!.unit)}`
+                        : 'Off'}
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
             {!imageView && (
               <div className="segmented" role="group" aria-label="Show">

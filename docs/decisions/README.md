@@ -102,3 +102,4 @@ Read this index before deciding anything: it tells you cheaply whether the quest
 | [The 3D view draws the flat view's frame with WebGPU and only displays](architecture.md#the-3d-view-draws-the-flat-views-frame-with-webgpu-and-only-displays) | [architecture.md](architecture.md) | decided |
 | [Published colour maps join the palettes as sampled stops](architecture.md#published-colour-maps-join-the-palettes-as-sampled-stops) | [architecture.md](architecture.md) | decided |
 | [Difference and peak hold change only the colours](architecture.md#difference-and-peak-hold-change-only-the-colours) | [architecture.md](architecture.md) | decided |
+| [Sharp draws the flat view's frame upscaled with WebGPU](architecture.md#sharp-draws-the-flat-views-frame-upscaled-with-webgpu) | [architecture.md](architecture.md) | decided |

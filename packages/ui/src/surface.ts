@@ -37,6 +37,8 @@ export interface SurfaceGrid {
   rgba: Uint8Array<ArrayBuffer>;
   /** The colour range the heights span, for contour lines. */
   range: TemperatureRange;
+  /** The `extra` bytes given to `surfaceGrid`, turned with the frame. */
+  extra?: Uint8Array<ArrayBuffer>;
 }
 
 /** Where the viewer looks from: angles in radians, distance in grid half-widths. */
@@ -60,9 +62,10 @@ export const SURFACE_DISTANCE = { min: 1, max: 8 };
 /**
  * Turns a frame as `FrameRenderer.present` turns the flat image (and as
  * `orientPhoto` stores a photo), so the surface lies the way the picture does,
- * and maps each temperature to a height within the colour range.
+ * and maps each temperature to a height within the colour range. `extra`, one
+ * byte per pixel, is turned along into `grid.extra`.
  */
-export function surfaceGrid(frame: SurfaceFrame): SurfaceGrid {
+export function surfaceGrid(frame: SurfaceFrame, extra?: Uint8Array): SurfaceGrid {
   const { width, height, celsius, rgba, range, orientation } = frame;
   const { rotation, mirrorX, mirrorY } = orientation;
   const quarter = rotation % 180 !== 0;
@@ -70,6 +73,7 @@ export function surfaceGrid(frame: SurfaceFrame): SurfaceGrid {
   const h = quarter ? width : height;
   const heights = new Float32Array(w * h);
   const colours = new Uint8Array(w * h * 4);
+  const turned = extra ? new Uint8Array(w * h) : undefined;
   const span = range.maxCelsius - range.minCelsius;
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
@@ -96,8 +100,16 @@ export function surfaceGrid(frame: SurfaceFrame): SurfaceGrid {
       const value = (celsius[from]! - range.minCelsius) / span;
       heights[to] = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
       colours.set(rgba.subarray(from * 4, from * 4 + 4), to * 4);
+      if (turned) turned[to] = extra![from]!;
     }
-  return { width: w, height: h, heights, rgba: colours, range: { ...range } };
+  return {
+    width: w,
+    height: h,
+    heights,
+    rgba: colours,
+    range: { ...range },
+    ...(turned ? { extra: turned } : {}),
+  };
 }
 
 /**
@@ -572,7 +584,8 @@ export class SurfaceRenderer {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
-    this.context.unconfigure();
+    // Not unconfigure(): a renderer created for the same canvas meanwhile (React mounts
+    // effects twice in development) may have configured its context already.
     this.device.destroy();
   }
 }

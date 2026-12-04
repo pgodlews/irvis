@@ -300,6 +300,21 @@ h2 {
 .view-stage:not(.has-frame) canvas {
   visibility: hidden;
 }
+/* The image canvas, and under Sharp the sharp image and the marks below it, share one box. */
+.image-layers {
+  position: relative;
+  margin: 0 auto;
+}
+.image-layers > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.image-layers > .flat-sharp,
+.image-layers > .image-marks {
+  pointer-events: none;
+}
 /* The 3D view fills the stage; its controls float over its bottom edge. */
 .surface-view {
   position: absolute;

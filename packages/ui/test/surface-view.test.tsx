@@ -55,26 +55,27 @@ function frame(measurements: SurfaceFrame['measurements'] = []): SurfaceFrame {
   };
 }
 
-function mount(first: SurfaceFrame) {
+function mount(first: SurfaceFrame, contour = 0) {
   let sink: ((frame: SurfaceFrame | null) => void) | null = null;
   const source = (next: typeof sink) => {
     sink = next;
     return next ? first : null;
   };
-  render(<SurfaceView source={source} unit="C" saveAs={async () => {}} />);
-  return (next: SurfaceFrame | null) => act(() => sink?.(next));
+  const view = (step: number) => (
+    <SurfaceView source={source} contour={step} unit="C" saveAs={async () => {}} />
+  );
+  const { rerender } = render(view(contour));
+  const send = (next: SurfaceFrame | null) => act(() => sink?.(next));
+  return Object.assign(send, { contour: (step: number) => rerender(view(step)) });
 }
 
 describe('3D view controls', () => {
   it('draws contour lines at the chosen step in the display unit', async () => {
-    mount(frame());
+    const view = mount(frame());
     await waitFor(() => expect(drawn.contours.length).toBeGreaterThan(0));
     expect(drawn.contours.at(-1)).toBeNull();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Contours' }), {
-      target: { value: '0.5' },
-    });
+    view.contour(0.5);
     await waitFor(() => expect(drawn.contours.at(-1)).toEqual({ offset: 40, scale: 22 }));
-    expect(screen.getByRole('option', { name: 'Every 0.5 °C' })).toBeTruthy();
   });
 
   it('shows a line over time once the line has two frames, and says why it waits', async () => {

@@ -348,6 +348,7 @@ describe('Viewer', () => {
     expect(image.hidden).toBe(true);
     expect(screen.getByText(NO_WEBGPU).getAttribute('role')).toBe('status');
     expect(screen.getByLabelText<HTMLSelectElement>('Scale').disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLSelectElement>('Contours').disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Flat' }));
     expect(image.hidden).toBe(false);
     expect(screen.queryByText(NO_WEBGPU)).toBeNull();
@@ -402,6 +403,9 @@ describe('Viewer', () => {
       });
       vi.advanceTimersByTime(20);
     });
+    // jsdom has no WebGPU: Sharp is unavailable, and contours are only drawn by Sharp and 3D.
+    expect(screen.getByRole('button', { name: 'Sharp' })).toHaveProperty('disabled', true);
+    expect(screen.getByLabelText<HTMLSelectElement>('Contours').disabled).toBe(true);
     const show = screen.getByRole('group', { name: 'Show' });
     expect(within(show).getByRole('button', { name: 'Temperature' })).toHaveProperty(
       'ariaPressed',
