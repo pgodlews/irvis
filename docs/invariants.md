@@ -146,7 +146,7 @@ Invariants 1 to 14 belong to the documentation contract, 15 to 17 to the archite
   - `packages/core/src/analysis/measurements.test.ts::measureArea::skips uncertain pixels and pixels without a temperature`
   - `packages/core/src/analysis/measurements.test.ts::histogram::counts readings outside the range apart and skips uncertain ones`
   - `packages/core/src/analysis/render.test.ts::autoRange::spans the counted pixels only`
-- **30.** A palette range maps its bottom reading to entry 0, its top reading to entry 255 and finite readings outside it to the nearer end, a reading that is not finite to no entry; the six palette tables are built with the same bytes every time.
+- **30.** A palette range maps its bottom reading to entry 0, its top reading to entry 255 and finite readings outside it to the nearer end, a reading that is not finite to no entry; the palette tables are built with the same bytes every time.
   - `packages/core/src/analysis/render.test.ts::paletteIndex::maps the range onto 256 entries and clamps outside it`
   - `packages/core/src/analysis/palettes.test.ts::palettes::are built with the same bytes every time`
 
@@ -194,7 +194,7 @@ Invariants 1 to 14 belong to the documentation contract, 15 to 17 to the archite
   - `packages/core/src/cameras/validate.test.ts::validateProfile::rejects recording thresholds outside the codec range`
 
 - **43.** Viewer manual colour bounds must be finite and ordered; invalid edits cannot be applied.
-  - `packages/ui/test/viewer.test.tsx::Viewer::offers six palettes and rejects reversed manual bounds`
+  - `packages/ui/test/viewer.test.tsx::Viewer::offers eleven palettes and rejects reversed manual bounds`
 - **44.** Scale lock holds colour bounds across scene changes, and uncertain pixels do not determine automatic bounds.
   - `packages/ui/test/render.test.ts::FrameRenderer::holds locked bounds across changing scenes and marks uncertain pixels`
 

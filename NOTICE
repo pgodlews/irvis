@@ -68,3 +68,18 @@ What: unmodified libusb, the version that node-usb ships. Its licence and
   authors are in resources/libusb/ of each package, and the node-usb
   source package (usb-<version>.tgz), which holds the libusb source and
   rebuilds the prebuild, is published with each release.
+
+BIDS/colormap (https://github.com/BIDS/colormap)
+Copyright: waived under CC0 by Nathaniel J. Smith, Stefan van der Walt and Eric Firing
+Licence: CC0-1.0
+Used in: packages/core/src/analysis/palettes.ts
+What: the colour stops of the Inferno, Magma, Plasma and Viridis palettes,
+  sampled from _inferno_data, _magma_data, _plasma_data and _viridis_data in
+  colormaps.py (revision bc549477db0c12b54a5928087552ad2cf274980f).
+
+Turbo colour map (https://gist.github.com/mikhailov-work/ee72ba4191942acecc03fe6da94fc73f)
+Copyright (c) 2019 Google LLC
+Licence: Apache-2.0
+Used in: packages/core/src/analysis/palettes.ts
+What: the colour stops of the Turbo palette, sampled from
+  turbo_colormap_data in turbo_colormap.py by Anton Mikhailov.

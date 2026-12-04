@@ -53,7 +53,7 @@ function backend(): CameraBackend {
   };
 }
 describe('Viewer', () => {
-  it('offers six palettes and rejects reversed manual bounds', () => {
+  it('offers eleven palettes and rejects reversed manual bounds', () => {
     render(
       <Viewer
         files={{ saveAs: () => Promise.resolve() }}
@@ -64,7 +64,7 @@ describe('Viewer', () => {
       />,
     );
     expect(screen.getByRole('group', { name: 'Palette' }).querySelectorAll('button')).toHaveLength(
-      6,
+      11,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Manual' }));
     fireEvent.change(screen.getByLabelText('Lower bound (°C)'), { target: { value: '50' } });

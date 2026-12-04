@@ -16,7 +16,7 @@ function luminance(lut: Uint8Array, i: number): number {
 }
 
 describe('palettes', () => {
-  it('are the six of the feature list, each with 256 colours', () => {
+  it('are the six of the feature list and five published colour maps, each with 256 colours', () => {
     expect(PALETTE_IDS).toEqual([
       'iron',
       'white-hot',
@@ -24,6 +24,11 @@ describe('palettes', () => {
       'rainbow',
       'red-hot',
       'cold-blue',
+      'inferno',
+      'magma',
+      'plasma',
+      'viridis',
+      'turbo',
     ]);
     expect(PALETTES.map((p) => p.name)).toEqual([
       'Iron',
@@ -32,6 +37,11 @@ describe('palettes', () => {
       'Rainbow',
       'Red Hot',
       'Cold Blue',
+      'Inferno',
+      'Magma',
+      'Plasma',
+      'Viridis',
+      'Turbo',
     ]);
     for (const id of PALETTE_IDS) {
       expect(paletteLut(id)).toHaveLength(768);
@@ -75,14 +85,81 @@ describe('palettes', () => {
     for (let i = 1; i < 256; i++) expect(luminance(black, i)).toBeLessThan(luminance(black, i - 1));
   });
 
-  it('are built with the same bytes every time', () => {
-    // A hash of all six tables: a change to a stop or to the interpolation
-    // changes it, so the parity test (#21) never meets an unexpected colour.
-    let hash = 0x811c9dc5;
-    for (const id of PALETTE_IDS) {
-      for (const byte of paletteLut(id)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  it('keep the perceptual colour maps brighter towards hot', () => {
+    // The published tables dip by up to 0.5 of 255 in places; nobody sees that.
+    for (const id of ['inferno', 'magma', 'plasma', 'viridis'] as const) {
+      const lut = paletteLut(id);
+      for (let i = 1; i < 256; i++)
+        expect(luminance(lut, i)).toBeGreaterThan(luminance(lut, i - 1) - 1);
+      expect(luminance(lut, 255) - luminance(lut, 0)).toBeGreaterThan(150);
     }
-    expect(hash.toString(16)).toBe('7c4558a4');
+  });
+
+  it('follow their published colour maps within one level', () => {
+    // Entries 0, 64, 128, 192 and 255 of the published tables, times 255 and
+    // rounded: BIDS/colormap colormaps.py (CC0) and Google's turbo_colormap.py.
+    const published = {
+      inferno: [
+        [0, 0, 4],
+        [87, 16, 110],
+        [188, 55, 84],
+        [249, 142, 9],
+        [252, 255, 164],
+      ],
+      magma: [
+        [0, 0, 4],
+        [81, 18, 124],
+        [183, 55, 121],
+        [252, 137, 97],
+        [252, 253, 191],
+      ],
+      plasma: [
+        [13, 8, 135],
+        [126, 3, 168],
+        [204, 71, 120],
+        [248, 149, 64],
+        [240, 249, 33],
+      ],
+      viridis: [
+        [68, 1, 84],
+        [59, 82, 139],
+        [33, 145, 140],
+        [94, 201, 98],
+        [253, 231, 37],
+      ],
+      turbo: [
+        [48, 18, 59],
+        [40, 188, 235],
+        [164, 252, 60],
+        [251, 126, 33],
+        [122, 4, 3],
+      ],
+    } as const;
+    for (const [id, colours] of Object.entries(published)) {
+      const lut = paletteLut(id as keyof typeof published);
+      [0, 64, 128, 192, 255].forEach((index, k) => {
+        for (let c = 0; c < 3; c++)
+          expect(
+            Math.abs(lut[index * 3 + c]! - colours[k]![c]!),
+            `${id} ${index}`,
+          ).toBeLessThanOrEqual(1);
+      });
+    }
+  });
+
+  it('are built with the same bytes every time', () => {
+    // Hashes of the tables: a change to a stop or to the interpolation
+    // changes it, so the parity test (#21) never meets an unexpected colour.
+    const fnv = (ids: readonly (typeof PALETTE_IDS)[number][]) => {
+      let hash = 0x811c9dc5;
+      for (const id of ids) {
+        for (const byte of paletteLut(id)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+      }
+      return hash.toString(16);
+    };
+    // The first six are unchanged by the palettes added after them.
+    expect(fnv(PALETTE_IDS.slice(0, 6))).toBe('7c4558a4');
+    expect(fnv(PALETTE_IDS)).toBe('55332b5e');
     expect(Array.from(paletteLut('iron').subarray(64 * 3, 64 * 3 + 3))).toEqual([80, 0, 136]);
   });
 

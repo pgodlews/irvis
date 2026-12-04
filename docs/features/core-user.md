@@ -35,7 +35,7 @@ And these functions:
 | `decodeYuyvImage(frame, rows)` | The Y, U and V bytes of some rows of a YUYV frame, such as the camera's own image |
 | `toCelsius(raw, conversion)`, `toCelsiusArray(raw, conversion)` | Degrees Celsius from raw values with a profile's conversion |
 | `correctFrame(frame, settings)` | Corrected readings in °C, with emissivity, reflected temperature and offset ([below](#correct-readings-show-units-raise-alarms-and-paint-isotherms)) |
-| `renderPalette(celsius, range, palette)`, `measureFrame(image)` and the other measurements | An RGBA image in one of six palettes, and min, max, point, line, area and histogram readings ([below](#render-a-palette-and-measure)) |
+| `renderPalette(celsius, range, palette)`, `measureFrame(image)` and the other measurements | An RGBA image in one of eleven palettes, and min, max, point, line, area and histogram readings ([below](#render-a-palette-and-measure)) |
 
 ```ts
 const mode = profile.videoModes[0];
