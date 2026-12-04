@@ -1,0 +1,186 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  DEFAULT_SURFACE_CAMERA,
+  SURFACE_DISTANCE,
+  SURFACE_ELEVATION,
+  SurfaceRenderer,
+  SurfaceUnavailable,
+  surfaceGrid,
+  type SurfaceCamera,
+  type SurfaceFrame,
+} from './surface.ts';
+
+/**
+ * Hands the 3D view the frames the flat view draws: `connect(sink)` starts
+ * sending them to `sink` and returns the frame already drawn, if any;
+ * `connect(null)` stops. A `null` frame means there are no readings to show.
+ */
+export type SurfaceSource = (
+  sink: ((frame: SurfaceFrame | null) => void) | null,
+) => SurfaceFrame | null;
+
+const clamp = (value: number, range: { min: number; max: number }) =>
+  Math.min(range.max, Math.max(range.min, value));
+
+/**
+ * The 3D view: the frame as a surface whose height is the temperature within
+ * the colour range, coloured as the flat view shows it. It only displays;
+ * readings, measurements, photos and recordings stay with the flat view.
+ */
+export function SurfaceView({ source }: { source: SurfaceSource }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [camera, setCamera] = useState<SurfaceCamera>(DEFAULT_SURFACE_CAMERA);
+  const [message, setMessage] = useState('');
+  const cameraRef = useRef(camera);
+  const redraw = useRef<() => void>(() => {});
+  useEffect(() => {
+    cameraRef.current = camera;
+    redraw.current();
+  }, [camera]);
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    let renderer: SurfaceRenderer | null = null;
+    let frame: SurfaceFrame | null = null;
+    let uploaded: SurfaceFrame | null = null;
+    let request = 0;
+    let closed = false;
+    const paint = () => {
+      request = 0;
+      if (!renderer || !frame) return;
+      if (frame !== uploaded) {
+        renderer.update(surfaceGrid(frame));
+        uploaded = frame;
+      }
+      renderer.render(cameraRef.current);
+    };
+    const schedule = () => {
+      if (!request) request = requestAnimationFrame(paint);
+    };
+    redraw.current = schedule;
+    const resize = () => {
+      const ratio = Math.min(2, window.devicePixelRatio || 1);
+      element.width = Math.max(1, Math.round(element.clientWidth * ratio));
+      element.height = Math.max(1, Math.round(element.clientHeight * ratio));
+      schedule();
+    };
+    frame = source((next) => {
+      frame = next;
+      schedule();
+    });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize);
+    observer?.observe(element);
+    SurfaceRenderer.create(element, (lost) => {
+      if (!closed) setMessage(lost);
+    })
+      .then((created) => {
+        if (closed) {
+          created.destroy();
+          return;
+        }
+        renderer = created;
+        resize();
+      })
+      .catch((e: unknown) => {
+        if (!closed)
+          setMessage(
+            e instanceof SurfaceUnavailable
+              ? e.message
+              : `The 3D view could not start: ${e instanceof Error ? e.message : String(e)}`,
+          );
+      });
+    return () => {
+      closed = true;
+      source(null);
+      redraw.current = () => {};
+      observer?.disconnect();
+      if (request) cancelAnimationFrame(request);
+      renderer?.destroy();
+    };
+  }, [source]);
+  // A wheel listener that may cancel scrolling must not be passive, which React's is.
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      setCamera((c) => ({
+        ...c,
+        distance: clamp(c.distance * Math.exp(event.deltaY * 0.001), SURFACE_DISTANCE),
+      }));
+    };
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => element.removeEventListener('wheel', wheel);
+  }, []);
+  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
+  const turn = (dx: number, dy: number) =>
+    setCamera((c) => ({
+      ...c,
+      azimuth: c.azimuth - dx,
+      elevation: clamp(c.elevation + dy, SURFACE_ELEVATION),
+    }));
+  const keys: Record<string, () => void> = {
+    ArrowLeft: () => turn(-0.1, 0),
+    ArrowRight: () => turn(0.1, 0),
+    ArrowUp: () => turn(0, 0.1),
+    ArrowDown: () => turn(0, -0.1),
+    '+': () => setCamera((c) => ({ ...c, distance: clamp(c.distance / 1.1, SURFACE_DISTANCE) })),
+    '-': () => setCamera((c) => ({ ...c, distance: clamp(c.distance * 1.1, SURFACE_DISTANCE) })),
+  };
+  return (
+    <div className="surface-view">
+      {message ? (
+        <p className="surface-message" role="status">
+          {message}
+        </p>
+      ) : (
+        <canvas
+          ref={canvas}
+          className="surface-canvas"
+          aria-label="3D thermal surface"
+          tabIndex={0}
+          onPointerDown={(e) => {
+            drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const from = drag.current;
+            if (!from || from.id !== e.pointerId) return;
+            turn((e.clientX - from.x) * 0.01, (e.clientY - from.y) * 0.01);
+            drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+          }}
+          onPointerUp={() => (drag.current = null)}
+          onPointerCancel={() => (drag.current = null)}
+          onKeyDown={(e) => {
+            const key = keys[e.key];
+            if (!key) return;
+            e.preventDefault();
+            key();
+          }}
+        />
+      )}
+      {!message && (
+        <div className="surface-controls">
+          <label>
+            Height
+            <input
+              type="range"
+              aria-label="Surface height"
+              min="0.05"
+              max="1"
+              step="0.05"
+              value={camera.height}
+              onChange={(e) => setCamera((c) => ({ ...c, height: Number(e.target.value) }))}
+            />
+          </label>
+          <span>Drag to turn, scroll to zoom</span>
+          <button
+            onClick={() => setCamera((c) => ({ ...DEFAULT_SURFACE_CAMERA, height: c.height }))}
+          >
+            Reset view
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

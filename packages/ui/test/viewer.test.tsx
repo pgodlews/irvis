@@ -10,6 +10,7 @@ import {
   type RawFrame,
 } from '@irvis/core';
 import { Viewer } from '../src/index.ts';
+import { NO_WEBGPU } from '../src/surface.ts';
 const draw = vi.hoisted(() => vi.fn());
 const recordingFrame = vi.hoisted(() =>
   vi.fn((): { frame: { width: number; height: number } } | null => null),
@@ -23,6 +24,7 @@ vi.mock('../src/render.ts', () => ({
   FrameRenderer: class {
     draw = draw;
     recordingFrame = recordingFrame;
+    surfaceFrame = () => null;
     constructor(
       _canvas: unknown,
       _scale: unknown,
@@ -286,6 +288,70 @@ describe('Viewer', () => {
       profile.videoModes[0],
       expect.objectContaining({ palette: 'rainbow' }),
     );
+  });
+
+  it('shows the 3D view in place of the flat image, and says when WebGPU is missing', async () => {
+    vi.useFakeTimers();
+    let emit!: (frame: RawFrame) => void;
+    const source = backend();
+    source.open = () =>
+      Promise.resolve({
+        device: { id: 'cam', label: 'Camera' },
+        profile,
+        mode: profile.videoModes[0]!,
+        frames: {
+          subscribe: (listener) => {
+            emit = listener;
+            return () => {};
+          },
+        },
+        close: () => Promise.resolve(),
+      });
+    render(
+      <Viewer
+        files={{ saveAs: () => Promise.resolve() }}
+        device="cam"
+        modeId="yuyv-256x384"
+        profile={profile}
+        backend={source}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      await Promise.resolve();
+    });
+    act(() => {
+      emit({
+        kind: 'thermal',
+        frame: {
+          width: 1,
+          height: 1,
+          timestamp: 0,
+          raw: new Uint16Array([18500]),
+          conversion: profile.conversions[0]!.conversion,
+          cameraState: { origin: 'assumed', values: {} },
+          uncertain: null,
+        },
+      });
+      vi.advanceTimersByTime(20);
+    });
+    const image = screen.getByLabelText<HTMLCanvasElement>('Thermal image');
+    expect(screen.getByRole('button', { name: 'Flat' })).toHaveProperty('ariaPressed', 'true');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '3D' }));
+      await Promise.resolve();
+    });
+    // jsdom has no WebGPU, so the 3D view explains itself instead of drawing.
+    expect(image.hidden).toBe(true);
+    expect(screen.getByText(NO_WEBGPU).getAttribute('role')).toBe('status');
+    expect(screen.getByLabelText<HTMLSelectElement>('Scale').disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Flat' }));
+    expect(image.hidden).toBe(false);
+    expect(screen.queryByText(NO_WEBGPU)).toBeNull();
+    expect(screen.getByLabelText<HTMLSelectElement>('Scale').disabled).toBe(false);
   });
 });
 

@@ -41,6 +41,8 @@ import {
 } from '@irvis/core';
 import { Icon } from './Icon.tsx';
 import { FrameRenderer, type ViewSettings } from './render.ts';
+import type { SurfaceFrame } from './surface.ts';
+import { SurfaceView, type SurfaceSource } from './SurfaceView.tsx';
 
 export interface ViewerProps {
   /** The host's libraries and how it saves a copy for the user. */
@@ -98,6 +100,13 @@ export function Viewer({
   const playbackCorrectionOverride = useRef(false);
   const playbackRef = useRef<RecordingPlayer | null>(null);
   const rendererRef = useRef<FrameRenderer | null>(null);
+  const [view3d, setView3d] = useState(false);
+  const surfaceSink = useRef<((frame: SurfaceFrame | null) => void) | null>(null);
+  // Stable, so the 3D view keeps its graphics device across renders.
+  const surfaceSource = useRef<SurfaceSource>((sink) => {
+    surfaceSink.current = sink;
+    return rendererRef.current?.surfaceFrame() ?? null;
+  }).current;
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [galleryFilter, setGalleryFilter] = useState('all');
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -270,6 +279,7 @@ export function Viewer({
       (active) => setTriggered(active && latest.current?.generation === generation.current),
     );
     rendererRef.current = renderer;
+    renderer.onSurface = (frame) => surfaceSink.current?.(frame);
     let previousFrame = latest.current;
     let previousSettings = current.current;
     let request = 0;
@@ -378,6 +388,8 @@ export function Viewer({
   const viewMode = session?.mode ?? findVideoMode(profile, modeId);
   // The camera's picture without temperatures; a photo or recording opened over it has them.
   const imageView = viewMode?.layout === null && !photoName;
+  // The 3D view needs temperatures, so an image-only mode always shows flat.
+  const showSurface = view3d && !imageView && hasFrame;
   // The profile's camera commands are for its own modes; another may be another camera's.
   const controls = !imageView || !viewMode || profile.videoModes.includes(viewMode);
   /** The unrotated image pixel at a client position, when the canvas shows temperatures. */
@@ -582,6 +594,7 @@ export function Viewer({
                 onPointerCancel={pointerEnd}
                 onLostPointerCapture={pointerEnd}
                 onPointerLeave={() => setOverHandle(null)}
+                hidden={showSurface}
                 style={{
                   width: `${Number(zoom) * 100}%`,
                   height: `${Number(zoom) * 100}%`,
@@ -597,6 +610,7 @@ export function Viewer({
                       }),
                 }}
               />
+              {showSurface && <SurfaceView source={surfaceSource} />}
               {!hasFrame && (
                 <div className="empty-view">
                   <span className="empty-icon">
@@ -653,7 +667,12 @@ export function Viewer({
           <div className="preview-toolbar">
             <label className="zoom-control">
               Scale
-              <select aria-label="Scale" value={zoom} onChange={(e) => setZoom(e.target.value)}>
+              <select
+                aria-label="Scale"
+                value={zoom}
+                disabled={showSurface}
+                onChange={(e) => setZoom(e.target.value)}
+              >
                 <option value="0.5">50%</option>
                 <option value="1">Fit</option>
                 <option value="2">200%</option>
@@ -670,6 +689,19 @@ export function Viewer({
                 </button>
               ))}
             </div>
+            {!imageView && (
+              <div className="segmented" role="group" aria-label="View">
+                {(['Flat', '3D'] as const).map((value) => (
+                  <button
+                    key={value}
+                    aria-pressed={view3d === (value === '3D')}
+                    onClick={() => setView3d(value === '3D')}
+                  >
+                    {value}
+                  </button>
+                ))}
+              </div>
+            )}
             {!imageView && (
               <label className="switch-label">
                 <input

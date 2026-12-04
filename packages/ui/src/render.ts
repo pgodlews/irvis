@@ -1,6 +1,7 @@
 import { orientPhoto } from './photos.ts';
 import { analyze, geometry, type AnalysisSettings, type Marker } from './measurements.ts';
 import { orientedPixel, type Orientation } from './pointer.ts';
+import type { SurfaceFrame } from './surface.ts';
 import {
   autoRange,
   exportRenderedPng,
@@ -129,6 +130,9 @@ export class FrameRenderer {
   private onAlarm: ((active: boolean) => void) | undefined;
   private alarmGeneration: number | undefined;
   private alarmState: AlarmState | null = null;
+  private surface: SurfaceFrame | null = null;
+  /** Receives every thermal frame drawn, for the 3D view; `null` when there are no readings. */
+  onSurface: ((frame: SurfaceFrame | null) => void) | undefined;
   private source: HTMLCanvasElement;
   private canvas: HTMLCanvasElement;
   private scale: HTMLCanvasElement;
@@ -177,6 +181,7 @@ export class FrameRenderer {
       if (this.readouts) this.readouts.textContent = '';
       this.alarmState = null;
       this.onAlarm?.(false);
+      this.setSurface(null);
       return;
     }
     let decoded =
@@ -284,6 +289,19 @@ export class FrameRenderer {
       for (let i = 0; i < decoded.uncertain.length; i++) {
         if (decoded.uncertain[i]) rgba.set([255, 0, 255, 255], i * 4);
       }
+    // rgba is not written to after this point, so the 3D view may keep it.
+    this.setSurface({
+      width: decoded.width,
+      height: decoded.height,
+      celsius,
+      rgba,
+      range: { ...this.range },
+      orientation: {
+        rotation: settings.rotation,
+        mirrorX: settings.mirrorX,
+        mirrorY: settings.mirrorY,
+      },
+    });
     this.source.width = decoded.width;
     this.source.height = decoded.height;
     this.source
@@ -408,6 +426,15 @@ export class FrameRenderer {
     if (this.readouts) this.readouts.textContent = '';
     this.alarmState = null;
     this.onAlarm?.(false);
+    this.setSurface(null);
+  }
+  private setSurface(frame: SurfaceFrame | null) {
+    this.surface = frame;
+    this.onSurface?.(frame);
+  }
+  /** The last thermal frame drawn, for a 3D view that opens between frames. */
+  surfaceFrame(): SurfaceFrame | null {
+    return this.surface;
   }
   /**
    * Writes each marker's temperature on the visible canvas after `present`, so
